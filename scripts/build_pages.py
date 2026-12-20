@@ -28,8 +28,8 @@ page = f"""<!doctype html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#2f7a4a">
-<meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="mobile-web-app-capable" content="yes">
+<!-- No "web-app-capable" tags on purpose: a Home Screen icon then opens in the normal browser,
+     which shares its saved data with links tapped in WhatsApp and other apps. -->
 <meta name="apple-mobile-web-app-title" content="Dinners">
 <meta name="description" content="Decide the week's dinners together, then get the shopping list.">
 <link rel="icon" href="{icon}">

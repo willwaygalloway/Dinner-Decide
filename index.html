@@ -388,8 +388,19 @@ async function readIncoming() {
   if (!LOCAL || !location.hash.startsWith("#d=")) return;
   const raw = location.hash.slice(3);
   try { history.replaceState(null, "", location.pathname + location.search); } catch {}
+  await openPacked(raw);
+}
+async function openPacked(raw) {
   try { S.incoming = await unpackData(raw); } catch { S.incoming = { t: "bad" }; }
-  render();
+  render(); window.scrollTo(0, 0);
+}
+// For when a link opens in a different browser from the app (e.g. an iPhone Home Screen app vs Safari):
+// paste the link inside the app instead.
+function pasteBox(label) {
+  return `<form class="row extra-form" id="pasteForm">
+    <input id="pasteLink" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="${esc(label)}" aria-label="${esc(label)}">
+    <button class="btn small">Open</button>
+  </form>`;
 }
 function weekOk(wk) { return wk === weekId(thisWeek()) || wk === weekId(nextWeek()); }
 function weekFromId(wk) { const [y, m, d] = wk.split("-").map(Number); return new Date(y, m - 1, d); }
@@ -603,7 +614,7 @@ function viewSetup() {
     <section class="card">
       <h2>${p.a ? "Names and settings" : "Who's deciding?"}</h2>
       <p class="lede">${p.a ? "Change your names, or how many nights a week you plan." : "Enter both your names once. Each phone remembers who it belongs to."}</p>
-      ${LOCAL && !p.a ? `<p class="note frost">Second phone? If the other person has already set up, ask them to tap Send meals on their Meals tab and open that link here instead.</p>` : ""}
+      ${LOCAL && !p.a ? `<p class="note frost">Second phone? If the other person has already set up, ask them to tap Send meals on their Meals tab, then open that link, or copy it and paste it here:</p>${pasteBox("Paste the link here")}` : ""}
       <form id="namesForm" class="choice">
         <label>First person<input id="nameA" maxlength="30" required value="${esc(p.a || "")}" autocomplete="given-name"></label>
         <label>Second person<input id="nameB" maxlength="30" required value="${esc(p.b || "")}"></label>
@@ -661,7 +672,8 @@ function viewPick() {
          : mode() === "links" ? `<button class="btn" id="sendPicks">Send my picks to ${themName}</button>`
          : mode() === "shared" ? `<button class="btn" id="passPhone">I'm ${themName}, my turn</button>` : ""}</div>`
     : `<div class="sticky-done"><button class="btn" id="donePicks" ${S.readOnly ? "disabled" : ""}>Done · ${picks.size} picked</button></div>`;
-  return head + weekInfo() + body + foot;
+  const paste = done && !isDone(them) && mode() === "links" ? `<p class="muted" style="margin:0;font-size:14px">Got ${themName}'s link but it opened somewhere else? Copy it and paste it here:</p>${pasteBox("Paste " + personName(them) + "'s link")}` : "";
+  return head + paste + weekInfo() + body + foot;
 }
 
 function weekInfo() {
@@ -709,7 +721,7 @@ function viewWeek() {
   if (!storedFinal() && (!isDone("a") || !isDone("b"))) {
     const them = esc(personName(other(me)));
     const hint = mode() === "links" ? (isDone(me) ? `Waiting for ${them}'s picks. When ${them} sends you a link, open it and your dinners appear here.` : `Make your picks, then send them to ${them}.`) : "Once you've both tapped Done on the Pick tab, your dinners show up here.";
-    return `<section><h1>Not decided yet</h1><p class="lede">${hint}</p></section>${weekInfo()}${status}
+    return `<section><h1>Not decided yet</h1><p class="lede">${hint}</p></section>${mode() === "links" && isDone(me) ? `<p class="muted" style="margin:0;font-size:14px">Link opened somewhere else? Copy it and paste it here:</p>${pasteBox("Paste " + personName(other(me)) + "'s link")}` : ""}${weekInfo()}${status}
       ${!isDone(me) ? `<button class="btn" data-goto="pick">Make my picks</button>` : mode() === "links" && !isDone(other(me)) ? `<button class="btn ghost" id="sendPicks">Send my picks again</button>` : ""}`;
   }
   const T = target();
@@ -860,7 +872,8 @@ function viewHousehold() {
     <p class="lede">${esc(personName("a"))} and ${esc(personName("b"))} · ${baseNights()} nights a week${LOCAL ? ` · ${mode() === "shared" ? "one shared phone" : "a phone each"}` : ""}</p>
     <button class="btn ghost small" id="renameBtn">Change names and settings</button>
     ${LOCAL && mode() === "links" ? `<p class="lede">After you add or change meals, send them to ${them} so both phones have the same list. Freezer counts go too.</p>
-      <button class="btn" id="sendMeals">Send meals to ${them}</button>` : ""}
+      <button class="btn" id="sendMeals">Send meals to ${them}</button>
+      <p class="lede">Got a link from ${them} that didn't open in this app? Copy it and paste it here:</p>${pasteBox("Paste a link")}` : ""}
     ${LOCAL ? `<p class="lede">Everything is saved in this browser on this phone. Back up now and then, in case the browser's data gets cleared.${ago != null ? ` Last backup: ${ago === 0 ? "today" : ago + " day" + (ago > 1 ? "s" : "") + " ago"}.` : ""}</p>
       <div class="row"><button class="btn small" id="backupBtn">Back up</button><label class="btn ghost small filebtn">Restore a backup<input type="file" id="restoreFile" accept="application/json,.json" hidden></label></div>` : ""}
   </section>`;
@@ -904,7 +917,7 @@ function render() {
   tabs.querySelectorAll("button").forEach(b => b.setAttribute("aria-current", b.dataset.tab === S.tab ? "page" : "false"));
   const focusId = document.activeElement && document.activeElement.id;
   const scrollY = window.scrollY;
-  const keep = {}; ["newName", "newCarbName", "extraName"].forEach(id => { const el = document.getElementById(id); if (el) keep[id] = el.value; });
+  const keep = {}; ["newName", "newCarbName", "extraName", "pasteLink", "nameA", "nameB"].forEach(id => { const el = document.getElementById(id); if (el) keep[id] = el.value; });
   const carbSel = document.getElementById("newCarb"); const keepCarb = carbSel && carbSel.value;
   app.innerHTML = ro + (S.tab === "week" ? viewWeek() : S.tab === "meals" ? viewMeals() : S.tab === "shop" ? viewShop() : viewPick());
   Object.entries(keep).forEach(([id, v]) => { const el = document.getElementById(id); if (el) el.value = v; });
@@ -1071,6 +1084,12 @@ function fallbackCopy(text, done) {
 document.addEventListener("toggle", e => { if (e.target.classList && e.target.classList.contains("cupboard")) S.cupboardOpen = e.target.open; }, true);
 document.addEventListener("submit", e => {
   e.preventDefault();
+  if (e.target.id === "pasteForm") {
+    const v = document.getElementById("pasteLink").value; const m = v.match(/#d=([A-Za-z0-9_-]+)/);
+    document.getElementById("pasteLink").value = "";
+    if (!m) { toast("That doesn't look like a Dinner Decide link. Copy the whole link and try again."); return; }
+    openPacked(m[1]); return;
+  }
   if (e.target.id === "extraForm") {
     const v = document.getElementById("extraName").value.trim(); if (!v) return;
     document.getElementById("extraName").value = "";

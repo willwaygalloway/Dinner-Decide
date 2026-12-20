@@ -18,11 +18,15 @@ A small web app for two people to agree the week's dinners, then get the shoppin
   Use **Send meals** on the Meals tab to set up the second phone.
 - **One shared phone:** pick, tap Done, pass the phone over.
 
+If a link opens in a different browser from the one you use for the app, copy the link and paste it
+into the **Paste a link** box in the app instead.
+
 ## Where your data lives
 
 Everything is saved in your browser on your own phone. Nothing is sent to a server, and links carry
 their data inside the link itself. Use **Back up** on the Meals tab now and then, because clearing your
-browser data deletes it. Adding the page to your Home Screen helps your phone keep it.
+browser data deletes it. Adding the page to your Home Screen helps your phone keep it, and the icon
+opens in your normal browser so links from WhatsApp land in the same place.
 
 ## For developers
 
