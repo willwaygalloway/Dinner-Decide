@@ -68,6 +68,25 @@ header.top .wrap { display: grid; gap: 10px; padding-block: 10px; }
 .mode[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); }
 .mode:disabled { opacity: 0.45; }
 .dinners li.lo { color: var(--muted); }
+.dinners li.skip { color: var(--muted); padding-block: 6px; }
+.dinners li.skip .name { font-size: 14px; }
+.dinners .num { width: 2.4em !important; font-size: 15px; }
+.clash { display: block; font-size: 12.5px; font-weight: 600; color: var(--warm); margin-top: 3px; }
+.mix { display: flex; flex-wrap: wrap; gap: 6px 12px; font-size: 13px; color: var(--muted); }
+.mix > span { display: inline-flex; align-items: center; gap: 5px; }
+.mix .dot { width: 8px; height: 8px; }
+.mixnote { margin: 0; font-size: 13.5px; color: var(--warm); font-weight: 600; }
+.badge.last { color: var(--warm); border-color: var(--warm); }
+.daygrid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; }
+.dayout { border: 1.5px solid var(--line); background: var(--surface); border-radius: 12px; padding: 12px 0 10px; display: grid; gap: 2px; font-family: var(--display); font-weight: 800; font-size: 15px; }
+.dayout small { font-family: var(--body); font-size: 11px; font-weight: 600; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0 2px; }
+.dayout[aria-pressed="true"] { border-color: var(--warm); background: var(--warm-soft); }
+.dayout[aria-pressed="true"] small { color: var(--warm); }
+.dayout.off { opacity: 0.55; border-style: dashed; }
+.daychks { display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; }
+.daychk { display: grid; place-items: center; gap: 4px; border: 1.5px solid var(--line); border-radius: 10px; padding: 8px 0; font-weight: 600; font-size: 13px; cursor: pointer; }
+.daychk input { width: auto; margin: 0; accent-color: var(--accent); }
+.daychk:has(input:checked) { border-color: var(--accent); background: var(--accent-soft); }
 .dinners li.lo .name { font-style: italic; }
 .tour { display: grid; gap: 14px; }
 .tour .stepno { font-size: 13px; font-weight: 700; color: var(--accent); letter-spacing: 0.06em; text-transform: uppercase; }
@@ -219,7 +238,15 @@ details.group[open] summary h3::after { content: "Hide"; }
 <script>
 // Inside Claude the page gets a live shared database; anywhere else (e.g. GitHub Pages) it saves in this browser.
 const LOCAL = !(window.claude && typeof window.claude.use === "function");
-function baseNights() { const n = S.settings && S.settings.nights; return typeof n === "number" ? n : (LOCAL ? 7 : 6); }
+const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+// Nights someone else cooks (0 = Monday). Older setups only stored a count, so fall back to the last nights of the week.
+function offDays() {
+  const o = S.settings && S.settings.offDays; if (Array.isArray(o)) return o.slice().sort();
+  const n = S.settings && S.settings.nights; const base = typeof n === "number" ? n : (LOCAL ? 7 : 6);
+  return [6, 5, 4, 3, 2, 1, 0].slice(0, 7 - base).sort();
+}
+function offLabel() { return (S.settings && S.settings.offLabel) || "Someone else cooks"; }
+function baseNights() { return 7 - offDays().length; }
 function mode() { return LOCAL ? ((S.settings && S.settings.mode) || "links") : "live"; }
 const STARTER_MEALS = [
   ["Spaghetti Bolognese", "Pasta", ["spaghetti", "beef mince", "onion", "garlic", "carrot", "chopped tomatoes", "tomato puree", "parmesan"]],
@@ -245,7 +272,7 @@ const TOUR = [
   ["2", "The app matches", "Meals you both picked become the week's dinners, spread across the carbs. Fewer than you need? It shows the ones only one of you picked so you can agree the rest."],
   ["3", "Cook extra, freeze, repeat", "On any dinner, tap Leftovers or Freeze extra. Leftovers fill a later night, frozen portions are counted for another week."],
   ["4", "The shopping list writes itself", "The Shop tab lists everything for the week's dinners. Cross off what's already in the cupboard, copy the rest."],
-  ["5", "Start each week with + New week", "Tap + New week, say how many evenings you're out, then pick. That's the whole routine."],
+  ["5", "Start each week with + New week", "Tap + New week, tap the evenings you're out, then pick. The app puts dinners on nights so the same carb isn't two nights running."],
 ];
 const CARB_COLORS = { pasta: "var(--c-pasta)", rice: "var(--c-rice)", bread: "var(--c-bread)", potato: "var(--c-potato)", noodles: "var(--c-noodles)" };
 const store = {
@@ -279,7 +306,7 @@ const S = {
   tab: store.get("tab") || "pick",
   pendingDelete: null,
   editingNames: false,
-  asking: null, tour: null, starterBusy: false,
+  asking: null, askingOut: new Set(), tour: null, starterBusy: false,
   settings: {}, incoming: null, restoreData: null, toast: null, storageError: false,
   editing: null, nameDraft: null, ingDraft: null,
   frzPending: {}, frzTimers: {},
@@ -300,8 +327,48 @@ function personName(k) { return (S.people && S.people[k]) || (k === "a" ? "Perso
 function other(k) { return k === "a" ? "b" : "a"; }
 function myPicks() { if (S.draft) return S.draft; const p = S.picks[S.me]; return new Set((p && p.meals) || []); }
 function isDone(k) { return !!(S.picks[k] && S.picks[k].done); }
-function target() { const t = S.plan && S.plan.target; return typeof t === "number" ? t : baseNights(); }
-function eveningsOut() { return baseNights() - target(); }
+function homeDays() { const off = offDays(); return [0, 1, 2, 3, 4, 5, 6].filter(d => !off.includes(d)); }
+function outDays() {
+  const o = S.plan && S.plan.outDays; if (Array.isArray(o)) return o.filter(d => homeDays().includes(d)).sort();
+  const t = S.plan && S.plan.target; const home = homeDays();
+  return typeof t === "number" && t < home.length ? home.slice(t) : []; // older plans only stored a count
+}
+function cookDays() { const out = outDays(); return homeDays().filter(d => !out.includes(d)); }
+function target() { return cookDays().length; }
+function eveningsOut() { return outDays().length; }
+function dayList(days) { return days.map(d => DAYS[d]).join(", "); }
+
+// Put the dinners on nights so the same carb isn't on two nights running (nights out and nights someone
+// else cooks break the run), and leftovers always come after the meal they're from.
+const arrangeMemo = new Map();
+function arrange(final) {
+  const days = cookDays();
+  const items = [];
+  final.forEach(id => { const m = mealById(id); if (!m) return; const carb = m.carb || "Other"; items.push({ id, carb, lo: false }); if (howOf(id) === "leftovers") items.push({ id, carb, lo: true }); });
+  const key = JSON.stringify([days, items]);
+  if (arrangeMemo.has(key)) return arrangeMemo.get(key);
+  const n = items.length, k = Math.min(n, days.length);
+  let best = null, bestCost = Infinity;
+  const perm = [], used = new Array(n).fill(false);
+  const step = (cost) => {
+    if (cost >= bestCost) return;
+    const i = perm.length;
+    if (i === n) { bestCost = cost; best = perm.slice(); return; }
+    for (let j = 0; j < n; j++) {
+      if (used[j]) continue;
+      const it = items[j]; let c = 0;
+      if (it.lo && !perm.some(x => !x.lo && x.id === it.id) && i < k) c += 1000; // leftovers before the meal
+      if (i > 0 && i < k && days[i] - days[i - 1] === 1 && perm[i - 1].carb === it.carb) c += 100;
+      used[j] = true; perm.push(it); step(cost + c); perm.pop(); used[j] = false;
+    }
+  };
+  step(0);
+  const order = best || items;
+  const result = { byDay: {}, extra: order.slice(k), clash: {} };
+  order.slice(0, k).forEach((it, i) => { result.byDay[days[i]] = it; if (i > 0 && days[i] - days[i - 1] === 1 && order[i - 1].carb === it.carb) result.clash[days[i]] = DAYS[days[i - 1]]; });
+  arrangeMemo.set(key, result);
+  return result;
+}
 function howOf(id) { const h = S.plan && S.plan.how && S.plan.how[id]; if (h) return h; const m = mealById(id); return m && m.defrost ? "freezer" : "fresh"; }
 function nightsUsed(final, how) { return final.reduce((n, id) => n + ((how ? how[id] : howOf(id)) === "leftovers" ? 2 : 1), 0); }
 function validIds(arr) { return (arr || []).filter(id => mealById(id)); }
@@ -311,6 +378,7 @@ function badges(m) {
   if (m.quick) b.push(`<span class="badge quick">Quick &amp; easy</span>`);
   if (m.defrost) { const n = freezerCount(m); b.push(`<span class="badge frz${n ? "" : " empty"}">${n ? n + " in freezer" : "None in freezer"}</span>`); }
   if (m.doubles) b.push(`<span class="badge dbl">Doubles up</span>`);
+  if (S.lastWeek && S.lastWeek.has(m.id)) b.push(`<span class="badge last">Had last week</span>`);
   return b.length ? `<span class="badges">${b.join("")}</span>` : "";
 }
 const FLAGS = [
@@ -322,8 +390,9 @@ const FLAGS = [
 function suggestion(matched) {
   // Spread across carbs: round-robin through carb groups, starting point and in-group order varied per week.
   const wk = weekId(S.week);
+  const had = id => (S.lastWeek && S.lastWeek.has(id)) ? 1 : 0;
   const groups = carbs().map(c => matched.filter(id => (mealById(id).carb || "Other") === c)
-    .sort((x, y) => hash(wk + x) - hash(wk + y))).filter(g => g.length);
+    .sort((x, y) => had(x) - had(y) || hash(wk + x) - hash(wk + y))).filter(g => g.length);
   if (!groups.length) return [];
   const start = hash(wk) % groups.length;
   const rot = groups.slice(start).concat(groups.slice(0, start));
@@ -393,7 +462,7 @@ async function sendLink(payload, message) {
   copyText(url, () => toast(`Link copied. Paste it into a message to ${personName(other(S.me))}.`));
 }
 function mealsPayload() {
-  return { t: "setup", from: S.me, people: S.people, nights: baseNights(), mode: mode(), staples: S.staples || {},
+  return { t: "setup", from: S.me, people: S.people, nights: baseNights(), offDays: offDays(), offLabel: (S.settings && S.settings.offLabel) || "", mode: mode(), staples: S.staples || {},
     meals: (S.meals || []).map(m => { const o = Object.assign({}, m); return o; }) };
 }
 async function readIncoming() {
@@ -434,17 +503,18 @@ async function applyIncoming() {
     for (const m of existing) if (!p.meals.find(x => x.id === m.id)) await db.doc("meals/" + m.id).delete();
     for (const m of p.meals) { const { id, ...body } = m; await db.doc("meals/" + id).set(body); }
     await db.doc("app/staples").set({ items: p.staples || {} });
-    await db.doc("app/settings").set(Object.assign({}, S.settings, { people: p.people, nights: p.nights, mode: p.mode }));
+    await db.doc("app/settings").set(Object.assign({}, S.settings, { people: p.people, nights: p.nights, mode: p.mode }, Array.isArray(p.offDays) ? { offDays: p.offDays, offLabel: p.offLabel || "" } : {}));
     if (!S.me || S.me === p.from) { S.me = other(p.from); store.set("me", S.me); }
     if (!store.get("tour")) S.tour = 0;
     toast("Meals added from " + (p.people && p.people[p.from] || "the other phone") + ".");
   } else if (p.t === "picks") {
     const { ids, missing } = mapMealIds(p.meals, p.names);
     await db.doc("weeks/" + p.wk + "/picks/" + p.from).set({ meals: ids, done: true, updatedAt: Date.now() });
-    if (typeof p.target === "number") {
+    if (typeof p.target === "number" || Array.isArray(p.outDays)) {
+      const patch = Array.isArray(p.outDays) ? { outDays: p.outDays, target: p.target } : { target: p.target };
       const ref = db.doc("weeks/" + p.wk); const snap = await ref.get();
-      if (!snap.exists) await ref.set({ target: p.target, updatedAt: Date.now() });
-      else if (typeof snap.data().target !== "number") await ref.update({ target: p.target });
+      if (!snap.exists) await ref.set(Object.assign({ updatedAt: Date.now() }, patch));
+      else if (typeof snap.data().target !== "number" && !Array.isArray(snap.data().outDays)) await ref.update(patch);
     }
     goWeek(weekFromId(p.wk)); await S.weekReady;
     if (isDone("a") && isDone("b") && !storedFinal()) savePlan(suggestion(matchedFrom(S.picks.a.meals, S.picks.b.meals)));
@@ -453,7 +523,7 @@ async function applyIncoming() {
   } else if (p.t === "plan") {
     const { ids } = mapMealIds(p.plan.final, p.names);
     const how = {}; for (const id of p.plan.final || []) { const m = mapMealIds([id], p.names).ids[0]; if (m) how[m] = (p.plan.how || {})[id]; }
-    await db.doc("weeks/" + p.wk).set({ target: p.plan.target, final: ids, how, updatedAt: Date.now() });
+    await db.doc("weeks/" + p.wk).set(Object.assign({ target: p.plan.target, final: ids, how, updatedAt: Date.now() }, Array.isArray(p.plan.outDays) ? { outDays: p.plan.outDays } : {}));
     for (const k of ["a", "b"]) if (p.picks && p.picks[k]) await db.doc("weeks/" + p.wk + "/picks/" + k).set({ meals: mapMealIds(p.picks[k].meals, p.names).ids, done: !!p.picks[k].done, updatedAt: Date.now() });
     goWeek(weekFromId(p.wk)); S.tab = "week"; store.set("tab", "week");
     toast(`Got the plan from ${personName(p.from)}.`);
@@ -475,12 +545,12 @@ function viewIncoming() {
 }
 async function sendPicks() {
   const meals = [...myPicks()]; const names = {}; meals.forEach(id => { const m = mealById(id); if (m) names[id] = m.name; });
-  await sendLink({ t: "picks", from: S.me, wk: weekId(S.week), meals, names, target: S.plan && S.plan.target }, `My dinner picks for the ${weekLabel(S.week).toLowerCase()}`);
+  await sendLink({ t: "picks", from: S.me, wk: weekId(S.week), meals, names, target: S.plan && S.plan.target, outDays: S.plan && S.plan.outDays }, `My dinner picks for the ${weekLabel(S.week).toLowerCase()}`);
 }
 async function sendPlan() {
   const final = weekFinal() || []; const names = {}; final.concat((S.picks.a || {}).meals || [], (S.picks.b || {}).meals || []).forEach(id => { const m = mealById(id); if (m) names[id] = m.name; });
   const how = {}; final.forEach(id => how[id] = howOf(id));
-  await sendLink({ t: "plan", from: S.me, wk: weekId(S.week), names, plan: { target: target(), final, how }, picks: { a: S.picks.a || null, b: S.picks.b || null } }, `Our dinners for the ${weekLabel(S.week).toLowerCase()}`);
+  await sendLink({ t: "plan", from: S.me, wk: weekId(S.week), names, plan: { target: target(), final, how, outDays: outDays() }, picks: { a: S.picks.a || null, b: S.picks.b || null } }, `Our dinners for the ${weekLabel(S.week).toLowerCase()}`);
 }
 function backupNow() {
   const data = { app: "dinner-decide", version: 1, saved: new Date().toISOString(), data: S.db.exportAll() };
@@ -530,6 +600,10 @@ function subscribeWeek() {
   unsubWeek.push(S.db.doc("weeks/" + wk).onSnapshot(snap => {
     S.plan = snap.exists ? snap.data() : null; render(); if (first2) { first2 = false; arrived(); }
   }, () => { if (first2) { first2 = false; arrived(); } }));
+  const prev = new Date(S.week); prev.setDate(prev.getDate() - 7); S.lastWeek = new Set();
+  unsubWeek.push(S.db.doc("weeks/" + weekId(prev)).onSnapshot(snap => {
+    S.lastWeek = new Set(snap.exists && Array.isArray(snap.data().final) ? snap.data().final : []); arrangeMemo.clear(); render();
+  }, () => {}));
   unsubWeek.push(S.db.doc("weeks/" + wk + "/shop/list").onSnapshot(snap => {
     S.shopExists = snap.exists; S.shop = snap.exists ? snap.data() : {}; render();
   }, () => {}));
@@ -625,14 +699,15 @@ function viewSetup() {
   if (!named) return `
     <section class="card">
       <h2>${p.a ? "Names and settings" : "Who's deciding?"}</h2>
-      <p class="lede">${p.a ? "Change your names, or how many nights a week you plan." : "Enter both your names once. Each phone remembers who it belongs to."}</p>
+      <p class="lede">${p.a ? "Change your names, or the nights you don't cook." : "Enter both your names once. Each phone remembers who it belongs to."}</p>
       ${LOCAL && !p.a ? `<p class="note frost">Second phone? If the other person has already set up, ask them to tap Send meals on their Meals tab, then open that link, or copy it and paste it here:</p>${pasteBox("Paste the link here")}` : ""}
       <form id="namesForm" class="choice">
         <label>First person<input id="nameA" maxlength="30" required value="${esc(p.a || "")}" autocomplete="given-name"></label>
         <label>Second person<input id="nameB" maxlength="30" required value="${esc(p.b || "")}"></label>
-        <label>Nights a week you cook dinner
-          <select id="nightsSel">${[7, 6, 5, 4].map(n => `<option value="${n}" ${n === baseNights() ? "selected" : ""}>${n === 7 ? "Every night (7)" : n + " nights (someone else cooks " + (7 - n) + ")"}</option>`).join("")}</select>
-        </label>
+        <fieldset class="modepick"><legend>Any night someone else usually cooks?</legend>
+          <div class="daychks">${DAYS.map((d, i) => `<label class="daychk"><input type="checkbox" name="offDay" value="${i}" ${p.a && offDays().includes(i) ? "checked" : ""}><span>${d}</span></label>`).join("")}</div>
+          <label>What do you call that night? <span class="muted" style="font-weight:400">optional</span><input id="offLabelIn" maxlength="30" placeholder="e.g. Grandma's dinner" value="${esc((S.settings && S.settings.offLabel) || "")}"></label>
+        </fieldset>
         ${LOCAL ? `<fieldset class="modepick"><legend>How will you pick?</legend>
           <label class="radio"><input type="radio" name="modeSel" value="links" ${mode() === "links" ? "checked" : ""}><span><b>Each on our own phone</b><small>You send your picks to each other as a link, e.g. on WhatsApp.</small></span></label>
           <label class="radio"><input type="radio" name="modeSel" value="shared" ${mode() === "shared" ? "checked" : ""}><span><b>One shared phone</b><small>Pick, then pass the phone over. Nothing to send.</small></span></label>
@@ -689,18 +764,22 @@ function viewPick() {
 }
 
 function weekInfo() {
-  const out = eveningsOut();
-  return `<div class="weekinfo"><span>${out ? `Out ${out} evening${out > 1 ? "s" : ""}` : "In every evening"} · <b>${target()} dinners</b> to plan</span><button class="linkbtn" id="changeOut">Change</button></div>`;
+  const out = outDays();
+  return `<div class="weekinfo"><span>${out.length ? `Out ${dayList(out)}` : "In every evening"} · <b>${target()} dinners</b> to plan</span><button class="linkbtn" id="changeOut">Change</button></div>`;
 }
 
 function viewOut() {
-  const w = S.asking; const cur = S.askingCurrent;
-  const btns = [0, 1, 2, 3, 4].filter(n => n < baseNights()).map(n => `<button data-out="${n}" aria-pressed="${cur === n}"><span>${n}</span><small>${baseNights() - n} dinners</small></button>`).join("");
+  const w = S.asking; const sel = S.askingOut; const off = offDays();
+  const btns = DAYS.map((d, i) => off.includes(i)
+    ? `<button class="dayout off" disabled><span>${d}</span><small>${esc(offLabel())}</small></button>`
+    : `<button class="dayout" data-outday="${i}" aria-pressed="${sel.has(i)}"><span>${d}</span><small>${sel.has(i) ? "Out" : "In"}</small></button>`).join("");
+  const n = homeDays().length - sel.size;
   return `<section class="card">
     <p class="muted" style="margin:0">${esc(weekLabel(w))}</p>
-    <h1>How many evenings are you out ${weekId(w) === weekId(nextWeek()) ? "next week" : "this week"}?</h1>
-    <p class="lede">${baseNights() < 7 ? `You plan ${baseNights()} nights a week, so only count evenings you'd normally cook.` : "Only count evenings you'd normally be cooking."}</p>
-    <div class="outgrid">${btns}</div>
+    <h1>Which evenings are you out ${weekId(w) === weekId(nextWeek()) ? "next week" : "this week"}?</h1>
+    <p class="lede">Tap any evening you won't be cooking. Leave them all if you're in every night.</p>
+    <div class="daygrid">${btns}</div>
+    <button class="btn" id="saveOut">Plan ${n} dinner${n === 1 ? "" : "s"}</button>
     <button class="btn ghost small" id="cancelOut">Cancel</button>
   </section>`;
 }
@@ -749,9 +828,11 @@ function viewWeek() {
   const full = used >= T;
   const ro = S.readOnly ? "disabled" : "";
 
-  const rows = []; let n = 0;
-  for (const id of final) {
-    const m = mealById(id); const how = howOf(id); const frz = freezerCount(m);
+  const plan = arrange(final);
+  const mealRow = (dayLabel, it, clashWith) => {
+    const id = it.id; const m = mealById(id);
+    if (it.lo) return `<li class="lo"><span class="num">${dayLabel}</span><span class="dot" style="background:${carbColor(m.carb)}"></span><span class="name">Leftovers: ${esc(m.name)}${clashWith ? `<span class="clash">Same carb as ${clashWith}</span>` : ""}</span></li>`;
+    const how = howOf(id); const frz = freezerCount(m);
     const modeBtn = (key, label, extraDisabled) => `<button class="mode" data-mode="${key}" data-meal="${esc(id)}" aria-pressed="${how === key}" ${ro} ${extraDisabled && how !== key ? "disabled" : ""}>${label}</button>`;
     const modes = [
       modeBtn("leftovers", "Leftovers", full),
@@ -759,10 +840,23 @@ function viewWeek() {
       (frz > 0 || how === "freezer") ? modeBtn("freezer", `From freezer${how === "freezer" ? "" : ` (${frz})`}`) : "",
     ].join("");
     const note = how === "leftovers" ? "Make extra for another night" : how === "freeze" ? "Make extra, 1 portion goes in the freezer" : how === "freezer" ? "Take it out the night before" : "";
-    rows.push(`<li><span class="num">${++n}</span><span class="dot" style="background:${carbColor(m.carb)}"></span><span class="name">${esc(m.name)} <span class="carb">· ${esc(m.carb || "Other")}${note ? " · " + note : ""}</span>${badges(m)}<span class="modes">${modes}</span></span><button class="x" data-remove="${esc(id)}" aria-label="Remove ${esc(m.name)}" ${ro}>×</button></li>`);
-    if (how === "leftovers") rows.push(`<li class="lo"><span class="num">${++n}</span><span class="dot" style="background:${carbColor(m.carb)}"></span><span class="name">Leftovers: ${esc(m.name)}</span></li>`);
-  }
-  while (n < T) rows.push(`<li><span class="num">${++n}</span><span class="name empty-slot">Pick one below</span></li>`);
+    return `<li><span class="num">${dayLabel}</span><span class="dot" style="background:${carbColor(m.carb)}"></span><span class="name">${esc(m.name)} <span class="carb">· ${esc(m.carb || "Other")}${note ? " · " + note : ""}</span>${clashWith ? `<span class="clash">Same carb as ${clashWith}. No other order avoids it, so swap a meal if you mind.</span>` : ""}${badges(m)}<span class="modes">${modes}</span></span><button class="x" data-remove="${esc(id)}" aria-label="Remove ${esc(m.name)}" ${ro}>×</button></li>`;
+  };
+  const off = offDays(), out = outDays();
+  const rows = DAYS.map((d, i) => {
+    if (off.includes(i)) return `<li class="skip"><span class="num">${d}</span><span class="name">${esc(offLabel())}</span></li>`;
+    if (out.includes(i)) return `<li class="skip"><span class="num">${d}</span><span class="name">Out</span></li>`;
+    const it = plan.byDay[i];
+    return it ? mealRow(d, it, plan.clash[i]) : `<li><span class="num">${d}</span><span class="name empty-slot">Pick one below</span></li>`;
+  });
+  plan.extra.forEach(it => rows.push(mealRow("+", it)));
+
+  // Carb mix: count each meal once (leftovers don't add a carb).
+  const mix = {}; final.forEach(id => { const c = mealById(id).carb || "Other"; mix[c] = (mix[c] || 0) + 1; });
+  const heavy = Object.entries(mix).filter(([, n]) => n >= 3).sort((x, y) => y[1] - x[1])[0];
+  const mixLine = final.length ? `<div class="mix">${carbs().filter(c => mix[c]).map(c => `<span><span class="dot" style="background:${carbColor(c)}"></span>${esc(c)} ${mix[c]}</span>`).join("")}</div>
+    ${heavy ? `<p class="mixnote">${heavy[1]} ${esc(heavy[0].toLowerCase())} nights this week. Swap one for a different carb?</p>` : ""}` : "";
+  const hadLast = final.filter(id => S.lastWeek && S.lastWeek.has(id)).length;
 
   const addBtn = (id, tag) => { const m = mealById(id); return `<button class="meal" data-add="${esc(id)}" aria-pressed="false" ${full || S.readOnly ? "disabled" : ""}><span class="dot" style="background:${carbColor(m.carb)}"></span><span class="name">${esc(m.name)}${badges(m)}</span>${tag ? `<span class="tag">${esc(tag)}</span>` : ""}<span class="tick">+</span></button>`; };
   const spareMatched = matched.filter(id => !finalSet.has(id));
@@ -779,7 +873,9 @@ function viewWeek() {
     ${weekInfo()}
     <section class="plan">
       <div class="plan-head"><h2>Dinners</h2><span class="tally ${used === T ? "full" : ""}">${used} / ${T}</span></div>
+      ${mixLine}
       <ol class="dinners">${rows.join("")}</ol>
+      ${hadLast ? `<p class="mixnote">${hadLast === 1 ? "One of these" : hadLast + " of these"} you had last week.</p>` : ""}
       ${isCustom && (isDone("a") && isDone("b")) ? `<button class="btn ghost small" id="resetPlan" ${ro}>Go back to the suggested mix</button>` : ""}
     </section>
     ${mode() === "links" ? `<button class="btn" id="sendPlan">Send these dinners to ${esc(personName(other(me)))}</button><p class="muted center" style="margin-top:-8px;font-size:13px">Send again whenever you change the plan, so both phones match.</p>` : ""}
@@ -952,20 +1048,21 @@ async function startNewWeek() {
     const d = new Date().getDay();
     if (d >= 1 && d <= 4) { const snap = await S.db.doc("weeks/" + weekId(thisWeek())).get(); if (!snap.exists) w = thisWeek(); }
     const snap = await S.db.doc("weeks/" + weekId(w)).get();
-    const t = snap.exists && snap.data().target;
-    S.askingCurrent = typeof t === "number" ? baseNights() - t : null;
-  } catch { S.askingCurrent = null; }
+    const o = snap.exists && snap.data().outDays;
+    S.askingOut = new Set(Array.isArray(o) ? o : []);
+  } catch { S.askingOut = new Set(); }
   S.asking = w; render();
 }
-async function setEveningsOut(n) {
+async function setOutDays(days) {
   const w = S.asking; S.asking = null;
+  const patch = { outDays: days, target: homeDays().length - days.length };
   const ref = S.db.doc("weeks/" + weekId(w));
   try {
     const snap = await ref.get();
-    await (snap.exists ? ref.update({ target: baseNights() - n }) : ref.set({ target: baseNights() - n, updatedAt: Date.now() }));
+    await (snap.exists ? ref.update(patch) : ref.set(Object.assign({ updatedAt: Date.now() }, patch)));
   } catch (e) { writeErr(e); }
   if (weekId(w) !== weekId(S.week)) goWeek(w);
-  S.plan = Object.assign({}, S.plan, { target: baseNights() - n });
+  S.plan = Object.assign({}, S.plan, patch); arrangeMemo.clear();
   S.tab = isDone(S.me) ? "week" : "pick"; store.set("tab", S.tab);
   render(); window.scrollTo(0, 0);
 }
@@ -989,9 +1086,10 @@ document.addEventListener("click", e => {
   if (t.id === "starterNo") { store.set("blank", "1"); S.tab = "meals"; render(); return; }
   if (t.id === "wk0" || t.id === "wk1") { goWeek(t.id === "wk0" ? thisWeek() : nextWeek()); return; }
   if (t.id === "newWeek") { startNewWeek(); return; }
-  if (t.id === "changeOut") { S.asking = new Date(S.week); S.askingCurrent = eveningsOut(); render(); return; }
+  if (t.id === "changeOut") { S.asking = new Date(S.week); S.askingOut = new Set(outDays()); render(); return; }
+  if (t.dataset.outday != null) { const d = Number(t.dataset.outday); S.askingOut.has(d) ? S.askingOut.delete(d) : S.askingOut.add(d); render(); return; }
+  if (t.id === "saveOut") { setOutDays([...S.askingOut].sort()); return; }
   if (t.id === "cancelOut") { S.asking = null; render(); return; }
-  if (t.dataset.out != null) { setEveningsOut(Number(t.dataset.out)); return; }
   if (t.dataset.mode) {
     const id = t.dataset.meal; const cur = howOf(id); const key = t.dataset.mode;
     const final = weekFinal() || []; if (!final.includes(id)) return;
@@ -1111,9 +1209,11 @@ document.addEventListener("submit", e => {
   if (e.target.id === "namesForm") {
     const a = document.getElementById("nameA").value.trim(), b = document.getElementById("nameB").value.trim();
     if (!a || !b) return;
-    const nights = Number(document.getElementById("nightsSel").value) || baseNights();
+    const off = [...document.querySelectorAll('input[name="offDay"]:checked')].map(x => Number(x.value)).sort();
+    const offLabelV = document.getElementById("offLabelIn").value.trim();
     const modeEl = document.querySelector('input[name="modeSel"]:checked');
-    S.settings = Object.assign({}, S.settings, { people: { a, b }, nights }, modeEl ? { mode: modeEl.value } : {});
+    S.settings = Object.assign({}, S.settings, { people: { a, b }, offDays: off, offLabel: offLabelV, nights: 7 - off.length }, modeEl ? { mode: modeEl.value } : {});
+    arrangeMemo.clear();
     S.people = { a, b }; S.editingNames = false; render();
     S.db.doc("app/settings").set(S.settings).catch(writeErr);
   }
